@@ -1,7 +1,10 @@
 #!/usr/bin/env bun
 import path from "node:path";
 import { Blog } from "../../../../scripts/blog.ts";
-import { SITE_URL, loadEnvFiles, runCommand, viblogRoot } from "./shared.ts";
+import { parseDocument } from "htmlparser2";
+import { convert } from "../../../../scripts/markdown.ts";
+import { inspectRendering } from "../../../../scripts/render.ts";
+import { SITE_URL, loadEnvFiles, runCommand, viblogRoot, readMarkdown } from "./shared.ts";
 
 interface VerificationResult {
   slug: string;
@@ -18,6 +21,7 @@ interface VerificationResult {
     ogTitle?: string;
     canonical?: string;
     jsonLdAuthor?: string | null;
+    rendering?: ReturnType<typeof inspectRendering>;
     error?: string;
   };
   articleList: {
@@ -37,13 +41,17 @@ async function main(): Promise<void> {
     process.exit(slug ? 0 : 1);
   }
 
+  const sourceIndex = process.argv.indexOf("--source");
+  const source = sourceIndex >= 0 ? readMarkdown(process.argv[sourceIndex+1]) : null;
+  if (source && source.frontmatter.slug !== slug) throw new Error("验证文件与目标 slug 不一致");
+  const body = source && (!source.frontmatter.tier || source.frontmatter.tier === "free") ? source.body : null;
   loadEnvFiles(findCreatorRoot());
   const url = `${SITE_URL}/${slug}/`;
   const result: VerificationResult = {
     slug,
     url,
     d1: verifyD1(slug),
-    detailPage: await verifyDetailPage(url),
+    detailPage: await verifyDetailPage(url, body),
     articleList: await verifyArticleList(slug),
     ok: false,
   };
@@ -80,7 +88,7 @@ function verifyD1(slug: string): VerificationResult["d1"] {
   }
 }
 
-async function verifyDetailPage(url: string): Promise<VerificationResult["detailPage"]> {
+async function verifyDetailPage(url: string, body: string | null): Promise<VerificationResult["detailPage"]> {
   try {
     const response = await fetch(url, { headers: { "User-Agent": "inm-post-to-blog-skill/1.0" } });
     const html = await response.text();
@@ -90,8 +98,10 @@ async function verifyDetailPage(url: string): Promise<VerificationResult["detail
     const canonical = html.match(/<link[^>]+rel=["']canonical["'][^>]+href=["']([^"']+)["']/i)?.[1]
       ?? html.match(/<link[^>]+href=["']([^"']+)["'][^>]+rel=["']canonical["']/i)?.[1];
     const jsonLdAuthor = extractJsonLdAuthor(html);
+    const rendering = body === null ? undefined : inspectRendering(parseDocument(html).children, convert(body), url);
     return {
-      ok: response.status === 200 && Boolean(title) && Boolean(ogTitle) && canonical === url && jsonLdAuthor === "一挪迈",
+      rendering,
+      ok: (!rendering || rendering.ok) && response.status === 200 && Boolean(title) && Boolean(ogTitle) && canonical === url && jsonLdAuthor === "一挪迈",
       status: response.status,
       title,
       ogTitle,
@@ -176,7 +186,7 @@ function findCreatorRoot(): string {
 }
 
 function printUsage(): void {
-  console.error("Usage: bun verify_publish.ts <slug>");
+  console.error("Usage: bun verify_publish.ts <slug> [--source article.md]");
 }
 
 main();

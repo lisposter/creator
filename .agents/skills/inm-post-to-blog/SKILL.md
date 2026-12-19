@@ -7,10 +7,12 @@ description: Publish or update innomad.io from Notion or explicitly provided Mar
 
 ## Notion source (default)
 
+For a workflow dry run use `bun run creator dry-run "<ref>"`. This checks the live public body and validates the proposed version without granting approval, saving X files or writing remotely. Report `currentRendering` separately from the proposed update. Missing page IDs in legacy backups block backup replacement only.
+
 Run `bun run creator inspect "<ref>"` in Creator, then `bun run creator publish "<page ID>"` for read-only validation. Check slug, tier, price and series. Only publish on explicit request for this version. Reuse the preview flags with `--apply --baseline "<baseline>"`.
 
 - Use `--skip-review` only for explicit review bypass. This records publication without granting approval.
-- `--update` acknowledges a verified existing article without a prior publication record. Never claim another page's slug. `--clear-series` requires an explicit request to remove an existing series. A known Viblog server hash goes in `--base-hash`, never use a Notion hash for it.
+- `--update` acknowledges a verified existing article without a prior publication record. Never claim another page's slug. If both Notion series fields are empty, preserve the live series and order in the blog payload only. `--clear-series` requires an explicit request to remove an existing series. A known Viblog server hash goes in `--base-hash`, never use a Notion hash for it.
 - Report URL, revision, verification and Notion writeback separately. On ambiguous results inspect both sides before proceeding. Never force or blindly retry.
 - Do not create a local draft, rewrite frontmatter or run D1 for this path. See [Creator README](../../../README.md).
 
@@ -73,7 +75,7 @@ bun .agents/skills/inm-post-to-blog/scripts/publish_article.ts --payload /tmp/in
 7. Verify:
 
 ```bash
-bun .agents/skills/inm-post-to-blog/scripts/verify_publish.ts <slug>
+bun .agents/skills/inm-post-to-blog/scripts/verify_publish.ts <slug> --source /absolute/path/article.md
 ```
 
 8. Report URL, publish status, revisionId, title, category, author, verification summary, and whether source frontmatter changed.

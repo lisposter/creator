@@ -40,56 +40,101 @@ export function imageType(data: Buffer, mime: string) {
   return ext === "jpeg" ? "jpg" : ext;
 }
 
-// Connect to the checked IP. Re-resolve and check each redirect, including CDN hops.
-export const download: Download = async (url, permitted) => {
+// The system proxy can hand out fake IPv4 addresses in 198.18.0.0/15.
+// Only explicitly trusted DNS names may use its HTTPS transport. Third-party
+// downloads still connect to a checked public IP, including after redirects.
+type Address = { address: string; family: number };
+type Resolve = (host: string) => Promise<Address[]>;
+const fakePool = ipaddr.parseCIDR("198.18.0.0/15");
+
+async function openImage(u: URL, trusted: boolean, resolve: Resolve, send: Transport) {
+  const host = u.hostname.replace(/^\\[|\\]$/g, "");
+  const addresses = await resolve(host);
+  const ips = addresses.map((a) => ipaddr.process(a.address));
+  check(ips.length, "图床域名无法解析");
+  const proxy = ips.some((ip) => ip.kind() === "ipv4" && ip.match(fakePool));
+  if (proxy && trusted && !ipaddr.isValid(host)) {
+    check(
+      ips.every((ip) => ip.range() === "unicast" || (ip.kind() === "ipv4" && ip.match(fakePool))),
+      "拒绝私网或保留地址",
+    );
+    const res = await send(u.href, {
+      method: "GET",
+      credentials: "omit",
+      redirect: "manual",
+      signal: AbortSignal.timeout(20000),
+    });
+    return {
+      code: res.status,
+      location: res.headers.get("location"),
+      length: res.headers.get("content-length"),
+      mime: res.headers.get("content-type"),
+      stream: res.body,
+      close: () => res.body?.cancel().catch(() => {}),
+    };
+  }
+  check(
+    ips.every((ip) => ip.range() === "unicast"),
+    "拒绝私网或保留地址",
+  );
+  const ip = addresses.find((a) => a.family === 4) ?? addresses[0];
+  const res = await new Promise<import("node:http").IncomingMessage>((resolve, reject) => {
+    get(
+      {
+        hostname: ip.address,
+        servername: u.hostname,
+        path: u.pathname + u.search,
+        headers: { Host: u.host },
+        agent: false,
+        signal: AbortSignal.timeout(20000),
+      },
+      resolve,
+    ).on("error", reject);
+  });
+  return {
+    code: res.statusCode ?? 0,
+    location: res.headers.location,
+    length: res.headers["content-length"],
+    mime: res.headers["content-type"],
+    stream: res,
+    close: () => res.destroy(),
+  };
+}
+
+export async function download(
+  url: string,
+  permitted?: (url: string) => boolean,
+  resolve: Resolve = (host) => lookup(host, { all: true }),
+  send: Transport = request,
+): Promise<Asset> {
   for (let redirects = 0; redirects <= 4; redirects++) {
     const u = secureUrl(url);
     check(!permitted || permitted(u.href), "图片跳转到未配置的图床");
-    const addresses = await lookup(u.hostname.replace(/^\[|\]$/g, ""), { all: true });
-    check(
-      addresses.length && addresses.every((a) => ipaddr.process(a.address).range() === "unicast"),
-      "拒绝私网或保留地址",
-    );
-    const ip = addresses.find((a) => a.family === 4) ?? addresses[0];
-    const response = await new Promise<import("node:http").IncomingMessage>((resolve, reject) => {
-      get(
-        {
-          hostname: ip.address,
-          servername: u.hostname,
-          path: u.pathname + u.search,
-          headers: { Host: u.host },
-          agent: false,
-          signal: AbortSignal.timeout(20000),
-        },
-        resolve,
-      ).on("error", reject);
-    });
-    const code = response.statusCode ?? 0;
-    if ([301, 302, 303, 307, 308].includes(code) && response.headers.location) {
-      response.destroy();
-      url = new URL(response.headers.location, u).href;
-      continue;
-    }
-    const chunks: Buffer[] = [];
-    let size = 0;
+    const res = await openImage(u, !!permitted, resolve, send);
     try {
+      if ([301, 302, 303, 307, 308].includes(res.code) && res.location) {
+        url = new URL(res.location, u).href;
+        continue;
+      }
       check(
-        code === 200 && Number(response.headers["content-length"] ?? 0) <= limit,
-        "图片不可读或过大，HTTP " + code,
+        res.code === 200 && res.stream && Number(res.length ?? 0) <= limit,
+        "图片不可读或过大，HTTP " + res.code,
       );
-      for await (const chunk of response) {
+      const chunks: Uint8Array[] = [];
+      let size = 0;
+      for await (const chunk of res.stream) {
         size += chunk.length;
         check(size <= limit, "图片超过 25 MB");
         chunks.push(chunk);
       }
+      const bytes = Buffer.concat(chunks);
+      return { bytes, ext: imageType(bytes, res.mime ?? "") };
     } finally {
-      response.destroy();
+      res.close();
     }
-    const bytes = Buffer.concat(chunks);
-    return { bytes, ext: imageType(bytes, response.headers["content-type"] || "") };
   }
   throw new Error("图片跳转次数过多");
-};
+}
 
 export function urls(a: Article) {
   return [
@@ -126,17 +171,19 @@ export class Images {
   }
   async verify(a: Article) {
     const sources = urls(a);
+    const formats = new Map<string, string>();
     for (let i = 0; i < sources.length; i += 4) {
       await Promise.all(
         sources.slice(i, i + 4).map(async (url, offset) => {
           try {
-            await this.get(url);
+            formats.set(url, (await this.get(url)).ext);
           } catch {
             throw new Error("正式图床图片检查失败（含封面去重后第 " + (i + offset + 1) + " 张）");
           }
         }),
       );
     }
+    return formats;
   }
   async transfer(a: Article) {
     const pending = urls(a).filter((s) => !this.owned(s));

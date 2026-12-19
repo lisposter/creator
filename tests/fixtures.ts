@@ -1,4 +1,5 @@
 import { expect } from "bun:test";
+import { parse } from "yaml";
 import { status, versions, type Article } from "../scripts/article.ts";
 import { Notion, type Transport } from "../scripts/notion.ts";
 import { Blog } from "../scripts/blog.ts";
@@ -102,6 +103,8 @@ export async function fixture(temp: string, a = article()) {
     failedDetail: false,
     online: false,
     series: false,
+    order: 1 as number | null,
+    html: null as string | null,
     posted: false,
     editDuringPost: false,
     failedImages: false,
@@ -187,6 +190,9 @@ export async function fixture(temp: string, a = article()) {
         if (config.conflict) return json({ error: { code: "content_conflict" } }, { status: 409 });
         const status = config.posted && !config.stale ? "unchanged" : config.online ? "updated" : "inserted";
         if (path.endsWith("/post")) {
+          const fields = parse(body.markdown.split("---\n")[1]);
+          config.series = !!fields.series;
+          config.order = fields.seriesOrder;
           config.posted = true;
           if (config.editDuringPost) a.raw += "\n\n发布中新增";
         }
@@ -197,7 +203,15 @@ export async function fixture(temp: string, a = article()) {
         return new Response(
           '<title>中文教程</title><meta property="og:title" content="中文教程">' +
             '<link rel="canonical" href="https://blog.example/demo/"><script type="application/ld+json">{"author":{"name":"一挪迈"}}</script>' +
-            (config.series ? '<p>属于系列 <a href="/series/ibkr/">手册</a></p>' : ""),
+            "<article><header>" +
+            (config.series
+              ? '<p>属于系列<!-- --> <a href="/series/ibkr/">手册</a>' +
+                (config.order ? " · 第 <!-- -->" + config.order + "<!-- --> 篇" : "") +
+                "</p>"
+              : "") +
+            '</header><div class="markdown article-content" data-markdown-copy-root="example">' +
+            (config.html ?? Bun.markdown.html(a.raw)) +
+            "</div></article>",
           { status: config.failedDetail ? 503 : 200 },
         );
       if (path === "/articles/") return new Response('<a href="/articles/page/60/">60</a>');

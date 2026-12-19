@@ -4,6 +4,7 @@ import { z } from "zod";
 import { check, type Article } from "./article.ts";
 import { convert } from "./markdown.ts";
 import { request, type Transport } from "./notion.ts";
+import { inspectRendering, seriesFromDetail } from "./render.ts";
 
 export function payload(a: Article) {
   const { type, ...fields } = a.fields;
@@ -101,15 +102,43 @@ export class Blog {
     }
     throw new Error("在文章索引中未找到 " + slug);
   }
-  async existingSeries(slug: string) {
-    const nodes = await this.html("/" + slug + "/");
-    const series = DomUtils.getElementsByTagName("a", nodes).find(
-      (n) =>
-        n.parent &&
-        /属于系列/.test(DomUtils.textContent(n.parent)) &&
-        /^\/series\/[^/]+\/$/.test(n.attribs.href ?? ""),
+  async plan(a: Article, options: { baseHash?: string; clearSeries?: boolean }) {
+    const f = a.fields;
+    check(!options.clearSeries || !f.series, "移除系列前需清空 Notion 的系列和序号");
+    let article = a;
+    let markdown = payload(a);
+    const validate = async () => {
+      const result = await this.call("validate", markdown, { baseHash: options.baseHash });
+      check(result.slug === f.slug, "Viblog 校验返回了其他 slug");
+      return result;
+    };
+    let expected = await validate();
+    const existing = expected.status !== "inserted";
+    check(
+      existing || (!a.records.published_at && !a.records.published_hash && a.records.status !== "published"),
+      "历史文章的 slug 在线上不存在，请先核对原链接，已阻止新建",
     );
-    return series?.attribs.href.split("/")[2];
+    const nodes = existing ? await this.html("/" + f.slug + "/") : null;
+    const liveSeries = nodes && seriesFromDetail(nodes);
+    const inherited = !f.series && !options.clearSeries && !!liveSeries;
+    if (inherited && liveSeries) {
+      // Series metadata inherited from the site belongs to the outbound copy only.
+      article = { ...a, fields: { ...f, ...liveSeries } };
+      markdown = payload(article);
+      expected = await validate();
+      check(expected.status !== "inserted", "系列校验期间线上文章消失");
+    }
+    const currentRendering =
+      nodes && f.tier === "free" ? inspectRendering(nodes, convert(a.raw), expected.url) : null;
+    return {
+      article,
+      markdown,
+      expected,
+      liveSeries,
+      inherited,
+      currentRendering,
+      unbound: existing && !a.records.published_hash,
+    };
   }
   async verify(a: Article, markdown: string, posted: Result) {
     const f = a.fields;
@@ -129,11 +158,13 @@ export class Blog {
         canonical?.attribs.href === this.base + "/" + f.slug + "/",
       "详情页标题或 canonical 不匹配",
     );
-    if (f.series)
-      check(
-        DomUtils.getElementsByTagName("a", nodes).some((n) => n.attribs.href === "/series/" + f.series + "/"),
-        "详情页系列不匹配",
-      );
+    const live = seriesFromDetail(nodes);
+    check(
+      (live?.series ?? null) === f.series && (live?.seriesOrder ?? null) === f.seriesOrder,
+      "详情页系列或序号不匹配",
+    );
+    const rendering = f.tier === "free" ? inspectRendering(nodes, convert(a.raw), again.url) : null;
+    check(!rendering || rendering.ok, "详情页正文渲染不匹配：" + JSON.stringify(rendering));
     const scripts = DomUtils.getElementsByTagName("script", nodes).filter(
       (n) => n.attribs.type === "application/ld+json",
     );
@@ -147,6 +178,7 @@ export class Blog {
     }
     return {
       detail: true,
+      rendering,
       serverHash: again.contentHash,
       listPage: f.type === "Post" ? await this.verifyList(f.slug) : null,
     };

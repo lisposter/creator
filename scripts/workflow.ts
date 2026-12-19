@@ -16,7 +16,8 @@ import {
 import { convert, stableText, stableUrl } from "./markdown.ts";
 import type { Notion } from "./notion.ts";
 import { Images, replaceImages, urls } from "./images.ts";
-import { Blog, payload } from "./blog.ts";
+import { Blog } from "./blog.ts";
+import { renderX } from "./x.ts";
 
 export const planSchema = z.strictObject({
   baseline: z.string().min(1),
@@ -104,7 +105,7 @@ export class Workflow {
   async review(a: Article, input: Plan, apply = false) {
     const { plan, expected } = staged(a, input);
     this.db.properties(plan.fields); // Reject unknown Notion options before any upload or write.
-    await checkIdentity(await this.db.list(), expected, this.backupDir);
+    const legacyBackups = await checkIdentity(await this.db.list(), expected, this.backupDir);
     const images = this.imageReport(expected);
     const pending = images.filter((i) => i.transfer);
     check(!pending.length || plan.transferImages || !plan.approve, "请确认转存非正式图片");
@@ -122,6 +123,7 @@ export class Workflow {
     if (!apply)
       return {
         dryRun: true,
+        legacyBackups,
         page: a.id,
         fields: plan.fields,
         edits: plan.edits,
@@ -190,14 +192,59 @@ export class Workflow {
       }
     }
     check(versions(actual).publish === versions(next).publish, "写回版本与确认版本不符");
-    if (!plan.approve) return { page: a.id, approved: false, ...state(actual) };
+    if (!plan.approve) return { page: a.id, approved: false, legacyBackups, ...state(actual) };
     const v = state(actual);
     const result = await this.record(actual, {
       status: v.published ? "published" : "reviewed",
       reviewed_hash: v.review,
       reviewed_at: eventTime(),
     });
-    return { page: a.id, approved: true, ...result };
+    return { page: a.id, approved: true, legacyBackups, ...result };
+  }
+
+  private async preflight(a: Article, blog: Blog, options: { baseHash?: string; clearSeries?: boolean }) {
+    validate(a);
+    const legacyBackups = await checkIdentity(await this.db.list(), a, this.backupDir);
+    const formats = await this.images.verify(a);
+    const { article, markdown, expected, liveSeries, inherited, currentRendering, unbound } = await blog.plan(
+      a,
+      options,
+    );
+    const preview = {
+      dryRun: true,
+      baseline: versions(a).baseline,
+      legacyBackups,
+      fields: article.fields,
+      expected,
+      liveSeries,
+      inherited,
+      unbound,
+      currentRendering,
+      verifiedImages: formats.size,
+    };
+    return { preview, article, markdown, formats };
+  }
+
+  // Exercise the real projections without fabricating an approval or creating X files.
+  async dryRun(a: Article, blog: Blog) {
+    const { preview, formats } = await this.preflight(a, blog, {});
+    const { html, contentImages, cover } = renderX(a, formats);
+    await this.recheck(a);
+    const status = state(a);
+    return {
+      ...preview,
+      status: a.records.status,
+      effective: status.effective,
+      reviewed: status.reviewed,
+      eligible: status.eligible,
+      sourceUnchanged: true,
+      x: {
+        cover,
+        images: contentImages.length,
+        placeholders: contentImages.map((i) => i.placeholder),
+        headings: html.match(/<h2>/g)?.length ?? 0,
+      },
+    };
   }
 
   async publish(
@@ -212,27 +259,13 @@ export class Workflow {
       clearSeries?: boolean;
     } = {},
   ) {
-    validate(a);
     const v = state(a);
     check(options.skipReview || v.eligible, "当前版本未通过审核");
     check(!options.apply || options.baseline === v.baseline, "发布需绑定已查看的版本");
-    await checkIdentity(await this.db.list(), a, this.backupDir);
-    const markdown = payload(a);
-    await this.images.verify(a);
-    const expected = await blog.call("validate", markdown, { baseHash: options.baseHash });
-    check(expected.slug === a.fields.slug, "Viblog 校验返回了其他 slug");
-    check(
-      expected.status !== "inserted" ||
-        (!a.records.published_at && !a.records.published_hash && a.records.status !== "published"),
-      "历史文章的 slug 在线上不存在，请先核对原链接，已阻止新建",
-    );
-    const existing = expected.status === "updated";
-    const series = existing && !a.fields.series ? await blog.existingSeries(a.fields.slug) : undefined;
-    const unbound = existing && !a.records.published_hash;
-    if (!options.apply)
-      return { dryRun: true, baseline: v.baseline, fields: a.fields, expected, series, unbound };
+    const { preview, article, markdown } = await this.preflight(a, blog, options);
+    const { expected, unbound, legacyBackups } = preview;
+    if (!options.apply) return preview;
     check(!unbound || options.update, "同 slug 已在线，缺少发布记录，请确认更新的是同一篇文章");
-    check(!series || options.clearSeries, "线上系列为 " + series + "，请核对后再清空");
     await checkIdentity(await this.db.list(), a, this.backupDir);
     await this.recheck(a);
     const posted =
@@ -244,7 +277,7 @@ export class Workflow {
       "提交结果与预检不一致，请检查线上",
     );
     try {
-      const verification = await blog.verify(a, markdown, posted);
+      const verification = await blog.verify(article, markdown, posted);
       const current = await this.db.get(a.id);
       check(
         current.records.published_hash === a.records.published_hash &&
@@ -253,14 +286,14 @@ export class Workflow {
       );
       const same = versions(current).baseline === v.baseline;
       if (posted.status === "unchanged" && same && v.published && current.records.status === "published") {
-        return { posted, verification, sourceChanged: false, ...v };
+        return { posted, verification, legacyBackups, sourceChanged: false, ...v };
       }
       const changes: Partial<Records> = { published_at: eventTime(), published_hash: v.publish };
       if (same) changes.status = "published";
       else if (current.records.status === a.records.status)
         changes.status = state(current).reviewed ? "reviewed" : "needs_review";
       const result = await this.record(current, changes);
-      return { posted, verification, sourceChanged: !same, ...result };
+      return { posted, verification, legacyBackups, sourceChanged: !same, ...result };
     } catch (error) {
       throw new Error(
         "Viblog 已返回 " +

@@ -15,6 +15,7 @@ const root = resolve(import.meta.dir, "..");
 const help = `bun run creator <命令> [slug、精确标题、页面链接或 ID] [选项]
   list [--status draft]                           按最近编辑排序
   inspect <文章>                                  读取审稿原文、版本与图片
+  dry-run <文章>                                  只读检查图片、线上渲染、博客预检和 X 占位
   review <文章> --plan - [--apply]                 从标准输入读取 JSON，默认仅预演
   sync <文章> [--apply]                           检查状态，显式执行才回写
   publish <文章> [--skip-review] [--base-hash H]  只做预检，执行时加 --baseline B --apply
@@ -54,6 +55,7 @@ export async function main(args: string[]) {
   const allowed: Record<string, string[]> = {
     list: ["status"],
     inspect: [],
+    "dry-run": [],
     review: ["plan", "apply"],
     sync: ["apply"],
     publish: ["baseline", "apply", "skip-review", "update", "clear-series", "base-hash"],
@@ -89,28 +91,27 @@ export async function main(args: string[]) {
   const backup = env.CREATOR_BACKUP_DIR || (existsSync(vault) ? vault : undefined);
   const flow = new Workflow(db, images, backup);
   const { a, entries } = await flow.open(query);
+  const blog = () => new Blog(env.PUBLISH_API_URL || "https://innomad.io", env.PUBLISH_API_TOKEN ?? "");
   switch (cmd) {
     case "inspect":
       return { ...flow.inspect(a, entries), backupCheckAvailable: !!backup };
     case "sync":
       return flow.sync(a, opts.apply);
+    case "dry-run":
+      return flow.dryRun(a, blog());
     case "review":
       return flow.review(a, input, opts.apply);
     case "publish":
-      return flow.publish(
-        a,
-        new Blog(env.PUBLISH_API_URL || "https://innomad.io", env.PUBLISH_API_TOKEN ?? ""),
-        {
-          baseline: opts.baseline,
-          apply: opts.apply,
-          skipReview: opts["skip-review"],
-          update: opts.update,
-          clearSeries: opts["clear-series"],
-          baseHash: opts["base-hash"],
-        },
-      );
+      return flow.publish(a, blog(), {
+        baseline: opts.baseline,
+        apply: opts.apply,
+        skipReview: opts["skip-review"],
+        update: opts.update,
+        clearSeries: opts["clear-series"],
+        baseHash: opts["base-hash"],
+      });
     case "x": {
-      await checkIdentity(entries, a, backup);
+      const legacyBackups = await checkIdentity(entries, a, backup);
       const result = await prepareX(a, images, join(root, "posts"));
       check(
         versions(await db.get(a.id)).baseline === versions(a).baseline,
@@ -129,7 +130,7 @@ export async function main(args: string[]) {
         );
         check(copy.exitCode === 0, "复制失败，素材已保存在 " + result.html);
       }
-      return { ...result, copied: !!opts.copy };
+      return { ...result, legacyBackups, copied: !!opts.copy };
     }
   }
 }

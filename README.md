@@ -66,12 +66,18 @@ Notion 是日常写作和修改的来源。用 Bun 1.3.13 或更新版本运行 
 |---|---|
 | `NOTION_ACCESS_TOKEN` | 仅给目标库所需的读取和修改权限 |
 | `NOTION_DATA_SOURCE_ID` 或 `NOTION_DATABASE_ID` | 前者优先。使用后者时数据库必须只有一个数据源 |
-| `CREATOR_IMAGE_HOSTS` | 正式图床，默认 `imgs.innomad.io`。多个主机名以英文逗号分隔，按完整主机名匹配 |
+| `CREATOR_IMAGE_HOSTS` | 正式图床，默认 `imgs.innomad.io`。多个主机名以英文逗号分隔，按完整主机名匹配。仅这些主机名在解析到代理地址 `198.18.0.0/15` 时使用系统 HTTPS 连接，仍逐跳校验图床、证书、大小和图片格式。第三方下载只连接已检查的公网 IP |
 | `PICLIST_API_URL` | 仅本机，默认 `http://127.0.0.1:36677/upload` |
 | `PUBLISH_API_URL`、`PUBLISH_API_TOKEN` | 仅博客发布使用，站点默认 `https://innomad.io` |
 | `CREATOR_BACKUP_DIR` | 可选的只读来源检查目录，默认使用本机已有的 `data/obsidian/30-Outputs/innomad.io`。本机无该目录时只检查 Notion，`inspect` 会标出检查范围 |
 
-`bun run creator list --status pending_review` 按最近编辑排序。`bun run creator inspect "<标题、slug、链接或 ID>"` 只读输出 v2 正文、字段、版本、候选 slug 和图片。重名用页面链接，空 slug 先用链接或 ID。脚本分页检查全部非空 slug，已有备份的 `notion_page_id` 必须和当前页面一致。不自动加后缀、认领无来源旧文件或修改已有 slug。
+`bun run creator list --status pending_review` 按最近编辑排序。`bun run creator inspect "<标题、slug、链接或 ID>"` 只读输出 v2 正文、字段、版本、候选 slug 和图片。重名用页面链接，空 slug 先用链接或 ID。脚本分页检查全部非空 slug。无 `notion_page_id` 的旧文件列在 `legacyBackups`，允许审稿、博客发布和 X 转换，禁止自动覆盖备份。有明确页面归属冲突或重复 slug 时仍阻止处理。
+
+### 只读预演
+
+`bun run creator dry-run "ibkr-open-account"` 使用当前 Notion 原文检查图床、预检博客并在内存里核对 X 占位。它会发送正文到配置的 Viblog `validate` 接口，不调用发布、写回、上传、文件导出或剪贴板操作。待审稿也能预演，`eligible` 表示当前审核资格，不会因此变为已审核。
+
+`expected.status` 是拟执行的发布动作。`currentRendering` 对比现有公开正文与拟发版本，若当前线上仍为旧版本，有差异属于正常情况。`rawImages` 或 `rawCallouts` 非零表示页面残留了未经解析的图片语法或提示框标签。新文章或非公开正文无法对比时返回 `null`。已知问题须在正式发布后重新验证。
 
 ### 审稿和图片
 
@@ -108,7 +114,8 @@ Notion 是日常写作和修改的来源。用 Bun 1.3.13 或更新版本运行 
 ### 分发和博客更新
 
 - `bun run creator publish "<文章>"` 只执行预检，向 Viblog 的 validate 发送待发版本，不发布、不回写。用户明确要求上线时对已核对的同一版本加 `--apply --baseline "<预检返回值>"`。仅当用户明确要求跳过审核时，两步都加 `--skip-review`。直接上线不填写审核记录，未审版本不能用于 X 或作为已审核备份。
-- 旧稿缺少发布记录时，核对在线身份后用 `--update`。线上有系列而 Notion 为空时默认阻止清空。保留系列应先在 Notion 填入现有系列和序号，明确要求移出时加 `--clear-series`。已知服务端版本可用 `--base-hash` 防止并发覆盖，此值与 Notion 的两个 hash 都不同。现有 API 不返回旧稿的服务端版本，缺少该值时无法排除博客后台同时改稿。
+- 旧稿缺少发布记录时，核对在线身份后用 `--update`。Notion 系列和序号均为空时，默认沿用线上系列和序号，重新校验实际发送的 Markdown。`inherited` 为 true 时仅博客使用继承值，不补写 Notion 选项，`published_hash` 跟踪 Notion 源版本。无法确认已有系列序号时停止。仅明确要求移出时加 `--clear-series`。已知服务端版本可用 `--base-hash` 防止并发覆盖，此值与 Notion 的两个 hash 都不同。现有 API 不返回旧稿的服务端版本，缺少该值时无法排除博客后台同时改稿。
+- 发布后核对公开正文区域实际生成的插图、各级标题、链接及顺序，排除封面、导航和脚本。验证失败不写入发布记录。已成功提交的内容不会自动回滚。付费和会员正文不可公开读取，跳过正文比对。
 - 博客直接使用 HTTPS 校验、提交、再次校验服务端版本和公开详情。Post 验证作者和分页索引，Page 使用 `layout: page` 并跳过文章列表。二者均要求日期。成功后记录发出的源版本，期间改稿不会把新稿标成已发布。遇到结果不明先检查线上和 Notion。
 - `bun run creator x "<文章>" --copy` 将有效审核版本转换为富文本，下载封面和正文插图到 `posts/{slug}/platforms/x/`，输出行号、占位和绝对路径。去掉 `--copy` 仅生成本地文件。用户在 X 手动粘贴和发布，不操作 X 账号，不回写状态。
 - 明确指定本地 Markdown 时沿用各 skill 的文件入口和确认流程。历史数据整理和 GitHub 定时备份另行实施。

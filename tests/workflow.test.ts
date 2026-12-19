@@ -2,6 +2,9 @@ import { test, expect, beforeEach, afterEach } from "bun:test";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { resolve, join } from "node:path";
 import { parse } from "yaml";
+import { parseDocument } from "htmlparser2";
+import { inspectRendering, seriesFromDetail } from "../scripts/render.ts";
+import { Workflow } from "../scripts/workflow.ts";
 import { checkIdentity, editedBody, state, validate, versions } from "../scripts/article.ts";
 import { convert } from "../scripts/markdown.ts";
 import { imageType, download } from "../scripts/images.ts";
@@ -90,7 +93,10 @@ test("stale confirmation, duplicate slug on another page of results and unexpect
 test("backup ownership is checked even on legacy file names", async () => {
   const a = article();
   await writeFile(join(dir, "旧标题.md"), "---\nslug: demo\n---\n");
-  await expect(checkIdentity([], a, dir)).rejects.toThrow("来源");
+  expect(await checkIdentity([], a, dir)).toEqual(["旧标题.md"]);
+  await expect(checkIdentity([], a, dir, "backup")).rejects.toThrow("来源");
+  await writeFile(join(dir, "旧标题.md"), "---\nslug: demo\nnotion_page_id: other\n---\n");
+  await expect(checkIdentity([], a, dir)).rejects.toThrow("冲突");
   await writeFile(join(dir, "旧标题.md"), "---\nslug: old\nnotion_page_id: " + a.id + "\n---\n");
   await expect(checkIdentity([], a, dir)).rejects.toThrow("冲突");
 });
@@ -205,7 +211,9 @@ test("remote conflicts, unintended series removal and stale server results never
   await expect(flow.publish(a, blog, opts)).rejects.toThrow("409");
   config.conflict = false;
   config.online = config.series = true;
+  config.order = null;
   await expect(flow.publish(a, blog, opts)).rejects.toThrow("系列");
+  config.order = 1;
   expect(writes()).toHaveLength(0);
   config.stale = true;
   await expect(flow.publish(a, blog, { ...opts, clearSeries: true })).rejects.toThrow("版本");
@@ -309,4 +317,152 @@ test("XML entity encoding in rotating Notion signatures does not change the cont
     );
   expect(versions(signed("old"))).toEqual(versions(signed("new")));
   expect(convert(signed("new").raw).pictures.map((p) => p.caption)).toEqual(["", "图表"]);
+});
+
+test("Notion inline code survives callouts, XML entities, backticks and code examples", () => {
+  const raw =
+    '<callout icon="💡" color="gray_bg">\n微信：<code>innomadstudio</code>\n</callout>\n\n' +
+    "<code>`a` &amp; &lt;tag&gt;</code> and `<code>literal</code>`\n\n```html\n<code>note</code>\n```";
+  const md = convert(raw).body;
+  expect(md).toContain("> 💡 微信：`innomadstudio`");
+  expect(md).toContain("`` `a` & <tag> ``");
+  expect(md).toContain("`<code>literal</code>`");
+  expect(md).toContain("```html\n<code>note</code>\n```");
+});
+
+test("proxy DNS exception is limited to trusted hostnames and rechecks redirects and image data", async () => {
+  const trusted = (url: string) => new URL(url).hostname === "imgs.innomad.io";
+  const fake = async () => [{ address: "198.19.1.3", family: 4 }];
+  const url = cdn + "/demo.png";
+  let calls = 0;
+  const get = async (address: string, init: RequestInit) => {
+    expect(address).toBe(url);
+    expect(init.redirect).toBe("manual");
+    expect(init.credentials).toBe("omit");
+    calls++;
+    return new Response(png, { headers: { "Content-Type": "image/png" } });
+  };
+  expect((await download(url, trusted, fake, get)).ext).toBe("png");
+  await expect(download(url, undefined, fake, get)).rejects.toThrow("保留地址");
+  await expect(download("https://198.18.1.1/a", () => true, fake, get)).rejects.toThrow("保留地址");
+  await expect(download(url, trusted, async () => [{ address: "10.1.1.1", family: 4 }], get)).rejects.toThrow(
+    "私网",
+  );
+  await expect(
+    download(url, trusted, fake, async () => Response.redirect("https://other.example/a", 302)),
+  ).rejects.toThrow("跳转");
+  await expect(
+    download(
+      url,
+      trusted,
+      fake,
+      async () => new Response("invalid", { headers: { "content-type": "image/png" } }),
+    ),
+  ).rejects.toThrow("图片类型");
+  expect(calls).toBe(1);
+});
+
+test("a historical unreviewed post can be previewed without writes, including series order and X", async () => {
+  const src = article(
+    '# 开户\n\n<callout icon="💡">\n<code>example</code>\n</callout>\n\n[开户](https://example.org/)\n\n![](' +
+      cdn +
+      "/pic.png)",
+  );
+  src.records.status = "needs_review";
+  src.fields.cover = cdn + "/cover.png";
+  const { db, images, config, source, writes, blog, log } = await fixture(dir, src);
+  const flow = new Workflow(db, images, dir);
+  const old = "---\nslug: demo\n---\n旧稿";
+  await writeFile(join(dir, "demo.md"), old);
+  config.online = config.series = true;
+  config.order = 3;
+  config.html = "<callout>![](" + cdn + "/pic.png)</callout>";
+  const { a } = await flow.open("demo");
+  const snapshot = structuredClone(a);
+  const preview = await flow.dryRun(a, blog);
+  expect(preview).toMatchObject({
+    dryRun: true,
+    eligible: false,
+    legacyBackups: ["demo.md"],
+    inherited: true,
+    fields: { series: "ibkr", seriesOrder: 3 },
+    verifiedImages: 2,
+    currentRendering: { ok: false, rawImages: 1 },
+    x: { images: 1, headings: 1, cover: "cover.png" },
+    sourceUnchanged: true,
+  });
+  expect(log.filter((r) => r.path.endsWith("/validate")).at(-1)?.body.markdown).toContain('series: "ibkr"');
+  expect(await flow.review(a, { baseline: versions(a).baseline, approve: true })).toMatchObject({
+    legacyBackups: ["demo.md"],
+  });
+  await expect(flow.publish(a, blog, { apply: true, baseline: versions(a).baseline })).rejects.toThrow(
+    "审核",
+  );
+  expect(writes()).toHaveLength(0);
+  expect(source).toEqual(snapshot);
+  expect(await Bun.file(join(dir, "demo.md")).text()).toBe(old);
+});
+
+test("publication inherits the correct live series, explicit removal clears both fields", async () => {
+  for (const clearSeries of [false, true]) {
+    const { flow, config, blog, source, log } = await fixture(dir, reviewed());
+    config.online = config.series = true;
+    config.order = 5;
+    const { a } = await flow.open("demo");
+    await flow.publish(a, blog, { apply: true, baseline: versions(a).baseline, update: true, clearSeries });
+    const post = log.find((r) => r.path.endsWith("/post"))!.body.markdown;
+    const validated = log.filter((r) => r.path.endsWith("/validate"));
+    expect(post).toBe(validated.at(-1)?.body.markdown);
+    expect(parse(post.split("---\n")[1])).toMatchObject(
+      clearSeries ? { series: null, seriesOrder: null } : { series: "ibkr", seriesOrder: 5 },
+    );
+    expect(source.fields.series).toBeNull();
+    expect(state(source).published).toBeTrue();
+  }
+});
+
+test("wrong images, headings, links or raw Markdown fail verification before publication records", async () => {
+  const raw = "# 教程\n\n![图](" + cdn + "/pic.png)\n\n[开户](https://example.org/)";
+  const good = '<h1>教程</h1><img src="' + cdn + '/pic.png"><a href="https://example.org/">开户</a>';
+  for (const html of [
+    good.replace("pic.png", "wrong.png"),
+    good.replace("教程", "旧标题"),
+    good.replace("example.org", "other.org"),
+    good + "![](" + cdn + "/foo.png)",
+    raw,
+    good,
+  ]) {
+    const { flow, config, blog, source } = await fixture(dir, reviewed(article(raw)));
+    config.html = html;
+    const { a } = await flow.open("demo");
+    const p = flow.publish(a, blog, { apply: true, baseline: versions(a).baseline });
+    if (html === good) expect(await p).toMatchObject({ verification: { rendering: { ok: true } } });
+    else {
+      await expect(p).rejects.toThrow("渲染不匹配");
+      expect(source.records.status).toBe("reviewed");
+      expect(source.records.published_hash).toBe("");
+    }
+  }
+});
+
+test("only the actual series label and visible article body contribute to verification", () => {
+  const articleLink = '<p>属于系列 <a href="/series/example/">例子</a> · 第 2 篇</p>';
+  const html =
+    '<article><header><h1>文章标题</h1><img src="/cover.png"></header>' +
+    '<div data-markdown-copy-root="a">' +
+    articleLink +
+    "<code>![](https://example.org/sample.png)</code></div>" +
+    '<a href="/next/">下一篇</a><script>![](https://example.org/sample.png)</script></article>';
+  const nodes = parseDocument(html).children;
+  expect(seriesFromDetail(nodes)).toBeNull();
+  const source = convert(
+    "属于系列 [例子](/series/example/) · 第 2 篇\n\n`![](https://example.org/sample.png)`",
+  );
+  expect(inspectRendering(nodes, source, "https://blog.example/demo/")).toMatchObject({
+    ok: true,
+    links: { actual: 1 },
+    headings: { actual: 0 },
+    images: { actual: 0 },
+    rawImages: 0,
+  });
 });

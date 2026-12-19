@@ -1,4 +1,5 @@
-import { parseDocument } from "htmlparser2";
+import { DomUtils, parseDocument } from "htmlparser2";
+import { toString } from "mdast-util-to-string";
 import { unified } from "unified";
 import remarkParse from "remark-parse";
 import remarkGfm from "remark-gfm";
@@ -63,6 +64,15 @@ function table(xml: string) {
   return rows.map((r) => "| " + r.join(" | ") + " |").join("\n");
 }
 
+function inlineCode(source: string) {
+  // Decode XML entities once, without treating code examples as real markup.
+  const text = DomUtils.textContent(parseDocument(source.replaceAll("<", "&lt;")));
+  if (!text || /[\r\n]/.test(text)) throw new Error("空或跨行的 code 标签需要人工处理");
+  const fence = "`".repeat(1 + Math.max(0, ...[...text.matchAll(/`+/g)].map((m) => m[0].length)));
+  const pad = /^`|`$/.test(text) || (/^ .* $/.test(text) && text.trim()) ? " " : "";
+  return fence + pad + text + pad + fence;
+}
+
 // The write API always receives Notion's original v2 syntax. Only render a
 // separate projection for delivery. Preserve literal XML in examples and code.
 export function convert(raw: string) {
@@ -73,7 +83,10 @@ export function convert(raw: string) {
   let body = raw
     .replace(/\r\n/g, "\n")
     .replace(/^( {0,3})(`{3,}|~{3,})[^\n]*\n[\s\S]*?^ {0,3}\2[ \t]*$/gm, hide)
-    .replace(/(`+)[^\n]*?\1|\\<|^ *\$\$\n[\s\S]*?^\$\$ *$/gm, hide);
+    .replace(
+      /(`+)[^\n]*?\1|\\<|^ *\$\$\n[\s\S]*?^\$\$ *$|<code(?:\s[^>]*)?>([\s\S]*?)<\/code>/gm,
+      (whole, _ticks, code) => hide(code === undefined ? whole : inlineCode(code)),
+    );
   body = body
     .replace(/<table\b[^>]*>[\s\S]*?<\/table>/g, table)
     .replace(/<image\b[^>]*\/>|<image\b[^>]*>([\s\S]*?)<\/image>|<img\b[^>]*>/g, (full, label) => {
@@ -110,7 +123,11 @@ export function convert(raw: string) {
   body = restore(body).trimEnd() + "\n";
   if (!body.trim()) throw new Error("转换后的正文为空");
   const pictures: Picture[] = [];
+  const headings: string[] = [];
+  const links: string[] = [];
   visit(parser.parse(body), (node) => {
+    if (node.type === "heading") headings.push(node.depth + ":" + toString(node, { includeHtml: false }));
+    if (node.type === "link") links.push(node.url);
     if (node.type === "imageReference" || node.type === "linkReference")
       throw new Error("请改用内联链接或图片");
     if (node.type === "image" || node.type === "link" || node.type === "definition") {
@@ -129,5 +146,5 @@ export function convert(raw: string) {
     if (node.type === "html" && !/^<(br\s*\/?|\/?u)>$/.test(node.value))
       throw new Error("未支持的 HTML 内容");
   });
-  return { body, pictures };
+  return { body, pictures, headings, links };
 }

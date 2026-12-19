@@ -101,13 +101,22 @@ export function locate(entries: Entry[], query: string) {
   return matches[0];
 }
 
-export async function checkIdentity(entries: Entry[], a: Article, backupDir?: string) {
+export async function checkIdentity(
+  entries: Entry[],
+  a: Article,
+  backupDir?: string,
+  purpose: "workflow" | "backup" = "workflow",
+) {
   const { slug } = a.fields;
   check(
     !entries.some((e) => e.slug.trim().toLowerCase() === slug && idOf(e.id) !== idOf(a.id)),
     "Notion slug 冲突，禁止覆盖",
   );
-  if (!backupDir) return;
+  const legacyBackups: string[] = [];
+  if (!backupDir) {
+    check(purpose !== "backup", "备份前必须检查目标目录");
+    return legacyBackups;
+  }
   // Read-only: old backups can have a title as filename. Never infer ownership by title.
   for (const file of await readdir(backupDir)) {
     if (!file.endsWith(".md")) continue;
@@ -119,12 +128,17 @@ export async function checkIdentity(entries: Entry[], a: Article, backupDir?: st
     } catch {
       throw new Error("无法校验备份文件的 slug 和来源：" + file);
     }
-    const owner = idOf(String(meta?.notion_page_id ?? ""));
+    const owner = idOf(String(meta?.notion_page_id ?? "").trim());
     const previous = meta?.slug ?? file.slice(0, -3);
     if (previous === slug || file === slug + ".md" || owner === idOf(a.id)) {
-      check(owner === idOf(a.id) && previous === slug, "备份来源缺失或 slug 冲突：" + file);
+      check(previous === slug && (!owner || owner === idOf(a.id)), "备份来源或 slug 冲突：" + file);
+      if (!owner) {
+        check(purpose !== "backup", "旧备份缺少来源，禁止覆盖：" + file);
+        legacyBackups.push(file);
+      }
     }
   }
+  return legacyBackups;
 }
 
 export function editedBody(raw: string, edits: Edit[]) {
