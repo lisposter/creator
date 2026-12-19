@@ -5,6 +5,9 @@ description: 多平台内容分发：将审稿完成的文章转换为 Blog、X�
 
 # 多平台分发 (Content Distribution)
 
+Notion 来源使用 `bun run creator inspect "<ref>"` 读取有效审核版本。博客和 X 直接交给 inm-post-to-blog 和 inm-post-to-x 的 Notion 入口，跳过下文的本地稿件查找与复制。其他渠道仅按需交付平台稿，不改 Notion 状态。
+
+
 将用户已确认的审稿文章转换为各平台适配版本，保留事实、机制和判断。源稿只读，生成文件保存在 `posts/{slug}/platforms/`。X 只准备富文本、插图和占位，页面操作由用户完成。
 
 ## 使用方法

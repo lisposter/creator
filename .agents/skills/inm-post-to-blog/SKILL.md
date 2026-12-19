@@ -1,9 +1,21 @@
 ---
 name: inm-post-to-blog
-description: Publish or update Innomad 一挪迈 Markdown articles to innomad.io through the Viblog Publish API. Use when the user asks to publish/update a local Markdown article, complete publishing frontmatter, validate Publish API readiness, or verify an already-published article on innomad.io.
+description: Publish or update innomad.io from Notion or explicitly provided Markdown via Viblog, validate readiness and verify a live post.
 ---
 
 # Innomad Post To Blog
+
+## Notion source (default)
+
+Run `bun run creator inspect "<ref>"` in Creator, then `bun run creator publish "<page ID>"` for read-only validation. Check slug, tier, price and series. Only publish on explicit request for this version. Reuse the preview flags with `--apply --baseline "<baseline>"`.
+
+- Use `--skip-review` only for explicit review bypass. This records publication without granting approval.
+- `--update` acknowledges a verified existing article without a prior publication record. Never claim another page's slug. `--clear-series` requires an explicit request to remove an existing series. A known Viblog server hash goes in `--base-hash`, never use a Notion hash for it.
+- Report URL, revision, verification and Notion writeback separately. On ambiguous results inspect both sides before proceeding. Never force or blindly retry.
+- Do not create a local draft, rewrite frontmatter or run D1 for this path. See [Creator README](../../../README.md).
+
+## Local Markdown only
+
 
 Publish or update a local Markdown article through the current Viblog Publish API pipeline.
 

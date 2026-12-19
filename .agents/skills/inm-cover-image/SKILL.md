@@ -5,6 +5,9 @@ description: Use when creating or updating Innomad 一挪迈 blog or X Article c
 
 # Innomad Cover Image
 
+For Notion, use `bun run creator inspect "<ref>"` in Creator. For approved cover URL changes, use inm-review's Notion field patch for `cover`, without granting review approval or changing the native Notion cover.
+
+
 Generate 5:2 raster cover images for Innomad 一挪迈 articles. This skill handles cover concept, visual preset selection, text accuracy, and final visual verification. It does not write article prose.
 
 ## Workflow

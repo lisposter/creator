@@ -1,9 +1,14 @@
 ---
 name: inm-post-to-x
-description: 将 Markdown 文章转换为 X Article 富文本并复制到剪贴板，准备本地插图和【文件名】占位，由用户手动发布；不操作 X 页面或账号。当用户提到「发布到 X」「发 X Article」「post to X」时使用。
+description: 从 Notion 或本地 Markdown 准备 X Article 富文本、封面、插图及占位清单，用户自行发布。
 ---
 
 # Post to X (手动发布)
+
+## 默认从 Notion 准备
+
+在 Creator 根目录运行 `bun run creator x "<标题、slug 或页面链接>" --copy`。仅需本地素材时去掉 `--copy`。交付标题、富文本路径、封面和按正文行号排列的占位清单。未通过审核时先走 inm-review。此路径不使用下面的 Markdown 文件转换步骤，不操作 X，也不写回 Notion。
+
 
 将 Markdown 文章转换为 X Article 格式的富文本，复制到剪贴板后手动粘贴发布。图片用占位符标记，方便手动插入。
 

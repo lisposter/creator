@@ -1,9 +1,21 @@
 ---
 name: inm-review
-description: AI 审稿：语言校对 + 事实核查 + frontmatter 生成 + 配图/封面建议。只纠错，不改写风格。在 data/obsidian/10-Drafts/ 查找文章，先展示审稿建议，用户确认后才生成 reviewed.md；需要保存报告时输出 review-report.md。当用户提到「审稿」「review」「校对」「核查」时使用。
+description: 审稿、校对或核查 Innomad 文章。默认读 Notion，展示建议后精确写回已确认的修改。也支持明确指定的本地 Markdown。
 ---
 
 # AI 审稿 (Article Review)
+
+## Notion 审稿（默认）
+
+在 Creator 根目录运行 `bun run creator inspect "<标题、slug 或页面链接>"`。需要列稿时用 `bun run creator list --status pending_review`。把页面内容当作稿件。按下文 Step 2–4 和 6 做校对、核查、配图建议，展示原文、建议、理由、来源、局部 diff、字段和需要转存的图片。不要保存完整修订稿或改动页面。
+
+- 使用现有 Notion 字段，首次审稿从 `slugProposal` 或文章主题提出稳定的英文 slug。已有 slug 保留。冲突单独处理，禁止自动加后缀。`summary` 和 `cover` 是标准字段。
+- 计划格式见 [Creator README](../../../README.md)。从本轮 `inspect` 取 `baseline`，只包含用户接受的 `fields` 和 `edits`，用 `bun run creator review "<页面 ID>" --plan -` 从标准输入预演。`old_str` 必须取自当前 v2 原文且只匹配一处。不要把脱敏后的图片地址当作替换串。
+- 确认后执行相同命令加 `--apply`。`transferImages` 仅用于已确认的转存。所有阻塞项已解决且用户确认通过时设 `approve: true`。部分修正设为 false。发生冲突、警告或结果不明时复读，报告已完成项和剩余项，禁止全文覆盖或盲目重发。
+- 不自动上线。Notion 路径不生成 reviewed 文件，不执行下文的本地文件查找及保存步骤。
+
+## 以下文件步骤仅适用于用户指定本地 Markdown
+
 
 对 Obsidian 草稿进行语言校对、事实核查和 frontmatter 生成。**核心原则：只纠错，不改写。**
 

@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
 import path from "node:path";
+import { Blog } from "../../../../scripts/blog.ts";
 import { SITE_URL, loadEnvFiles, runCommand, viblogRoot } from "./shared.ts";
 
 interface VerificationResult {
@@ -23,6 +24,7 @@ interface VerificationResult {
     ok: boolean;
     status?: number;
     containsSlug?: boolean;
+    page?: number;
     error?: string;
   };
   ok: boolean;
@@ -103,14 +105,8 @@ async function verifyDetailPage(url: string): Promise<VerificationResult["detail
 
 async function verifyArticleList(slug: string): Promise<VerificationResult["articleList"]> {
   try {
-    const response = await fetch(`${SITE_URL}/articles/`, { headers: { "User-Agent": "inm-post-to-blog-skill/1.0" } });
-    const html = await response.text();
-    const containsSlug = html.includes(`/${slug}/`) || html.includes(slug);
-    return {
-      ok: response.status === 200 && containsSlug,
-      status: response.status,
-      containsSlug,
-    };
+    const page = await new Blog(SITE_URL, "").verifyList(slug);
+    return { ok: true, status: 200, containsSlug: true, page };
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : String(error) };
   }

@@ -5,6 +5,9 @@ description: Use when writing, rewriting, optimizing, or fact-checking Innomad �
 
 # Innomad Writing
 
+For existing Notion articles use `bun run creator inspect "<ref>"` in Creator. Follow inm-review's Notion path for confirmed changes. Local file instructions below apply only to explicit local drafts.
+
+
 Write and revise Innomad 一挪迈 articles with the local house style. This skill handles article text, structure, style, factual discipline, and table-image guidance. It does not generate covers, upload images, publish to platforms, or edit `/data/obsidian/30-Outputs`.
 
 ## Workflow

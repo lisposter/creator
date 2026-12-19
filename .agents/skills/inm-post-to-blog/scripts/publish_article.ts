@@ -7,10 +7,10 @@ import {
   loadEnvFiles,
   readMarkdown,
   resolveFilePath,
-  runCommand,
-  viblogRoot,
   type Frontmatter,
 } from "./shared.ts";
+
+import { Blog } from "../../../../scripts/blog.ts";
 
 interface PublishPayload {
   confirmed: boolean;
@@ -28,7 +28,7 @@ interface PublishResult {
   writeOnly: boolean;
 }
 
-function main(): void {
+async function main(): Promise<void> {
   const args = process.argv.slice(2);
   if (args.includes("--help") || args.includes("-h") || args.length === 0) {
     printUsage();
@@ -72,46 +72,15 @@ function main(): void {
     throw new Error("PUBLISH_API_TOKEN is required. Put it in shell env, ~/.env, project .env, or .innomad-skills/inm-post-to-blog/.env.");
   }
 
-  result.validate = runPublishCli("validate", file, { api, token, baseHash: payload.baseHash });
-  result.publish = runPublishCli("post", file, {
-    api,
-    token,
-    baseHash: payload.baseHash,
-    force: payload.force === true,
-  });
-
+  const blog = new Blog(api, token);
+  const options = { baseHash: payload.baseHash, force: payload.force === true };
+  result.validate = await blog.call("validate", updated, options);
+  result.publish = await blog.call("post", updated, options);
   console.log(JSON.stringify(result, null, 2));
 }
 
 function readPayload(file: string): PublishPayload {
   return JSON.parse(fs.readFileSync(file, "utf-8")) as PublishPayload;
-}
-
-function runPublishCli(
-  command: "validate" | "post",
-  file: string,
-  options: { api: string; token: string; baseHash?: string; force?: boolean },
-): unknown {
-  const root = viblogRoot();
-  const packageDir = path.join(root, "packages", "publish");
-  const args = ["-C", packageDir, "cli", command, file, "--api", options.api, "--token", options.token, "--json"];
-  if (options.baseHash) {
-    args.push("--base-hash", options.baseHash);
-  }
-  if (command === "post" && options.force) {
-    args.push("--force");
-  }
-
-  const result = runCommand("pnpm", args, root);
-  if (result.status !== 0) {
-    const message = result.stderr.trim() || result.stdout.trim() || `${command} failed`;
-    throw new Error(`Publish API ${command} failed: ${message}`);
-  }
-  try {
-    return JSON.parse(result.stdout);
-  } catch {
-    return { raw: result.stdout.trim() };
-  }
 }
 
 function readOption(args: string[], name: string): string | undefined {
@@ -134,4 +103,4 @@ function printUsage(): void {
   console.error("Usage: bun publish_article.ts --payload /tmp/confirmed-payload.json [--write-only]");
 }
 
-main();
+await main();

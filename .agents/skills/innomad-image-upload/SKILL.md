@@ -1,9 +1,14 @@
 ---
 name: innomad-image-upload
-description: Uploads local images in markdown files to image hosting services (PicGo/PicList/Custom API) and replaces paths with remote URLs. Use when user mentions "上传图片", "upload images", "图片上传", or wants to replace local image paths with hosted URLs.
+description: Transfer Notion body images and cover to PicList or upload local Markdown images and replace the references.
 ---
 
 # Image Upload
+
+## Notion images
+
+Inspect `bun run creator inspect "<ref>"` in Creator. Show the non-hosted body images and cover. After authorization use the [review plan](../../../README.md) with `transferImages: true` and `approve: false` unless review is also complete. Preview first, then run `bun run creator review "<page ID>" --plan - --apply` with the same plan. Do not send signed URLs to PicList or log them. The following local Markdown path is separate.
+
 
 Uploads local images referenced in markdown files to image hosting services and replaces local paths with remote URLs.
 
