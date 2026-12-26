@@ -38,10 +38,11 @@ Use this for all Innomad cover images before loading a preset.
 
 ## Text Rules
 
+- Render all cover title text directly during image generation (no local text overlay).
 - Product names, company names, tickers, and numbers may appear if exact.
-- Chinese title text must be exact. If uncertain, use `text-overlay.md`.
+- Specify exact Chinese/English title text, punctuation, and line breaks in the generation prompt, and verify every character in the final image.
 - Avoid tiny unreadable labels and fake microtext.
-- Do not use image-model generated Chinese for final title.
+- If generated text has typos, garbled strokes, or clipping, regenerate directly with tighter prompt constraints rather than leaving errors in the image.
 
 ## Verification
 

@@ -17,12 +17,11 @@ Generate 5:2 raster cover images for Innomad 一挪迈 articles. This skill hand
 3. Select the needed preset:
    - ETF 开箱 / ETF article: `references/presets/etf-unboxing.md`
    - Broker / bank / thinkorswim / TOS / trading indicator tutorial: `references/presets/finance-tutorial-handdrawn.md`
-4. If the cover contains Chinese text, mixed Chinese/English text, ticker symbols, or exact numbers, load `references/text-overlay.md`.
-5. Produce a compact cover proposal unless the user explicitly asks to generate directly.
-6. Generate one 5:2 raster cover.
-7. Visually verify text, layout, theme, and cropping.
-8. If a watermark is requested, keep an unwatermarked original and use `inm-watermark-image` to overlay it locally. Recheck title readability and keep the watermarked output as PNG.
-9. If requested, upload with `innomad-image-upload` and update `cover` / `cover_image` in frontmatter.
+4. Produce a compact cover proposal unless the user explicitly asks to generate directly.
+5. Generate one complete 5:2 raster cover directly with the title text rendered in-image (do not split into a no-text background + local text overlay).
+6. Visually verify text accuracy (Chinese characters, English terms, tickers, punctuation), layout, theme, and cropping. If any text or layout issue appears, regenerate directly with clearer prompt constraints.
+7. If a watermark is requested, keep an unwatermarked original and use `inm-watermark-image` to overlay it locally. Recheck title readability and keep the watermarked output as PNG.
+8. If requested, upload with `innomad-image-upload` and update `cover` / `cover_image` in frontmatter.
 
 ## Proposal Format
 
@@ -45,7 +44,7 @@ Do not include long analysis or extra variants unless the user asks.
 - Default blog cover size: 1600x640.
 - For finance tutorial handdrawn covers: 2500x1000 is acceptable.
 - Main title / anchor must be the first visual center.
-- If Chinese title accuracy matters, do not ask the image model to render final title text; generate a no-text background and add exact text locally.
+- Render the complete cover directly (including Chinese/English title text, ticker symbols, and numbers) without local text overlay; specify exact text, line breaks, and placement in the generation prompt and verify every character visually.
 - Final output must be a raster image, usually PNG or WebP.
 - Do not invent official logos or imply sponsorship.
 - Do not use fake UI screenshots.

@@ -16,11 +16,10 @@ The cover should feel clean, practical, handmade, and recognizable as the recent
 
 ## Typography
 
-- Generate the background without title text.
-- Use `references/text-overlay.md` for final title.
-- Title: white handwritten Chinese style.
+- Generate the complete cover directly with the title text rendered in-image (do not generate a no-text background for local overlay).
+- Title: white handwritten Chinese style, with subtle dark drop shadow only when needed for readability.
 - Default placement: visually centered, usually center-left or center, with enough empty space around it.
-- Long titles can use 2-3 lines. Keep the most important phrase on the strongest line.
+- Long titles can use 2-3 lines. Keep the most important phrase on the strongest line and specify exact line breaks in the prompt.
 
 ## Line Art
 
@@ -46,11 +45,11 @@ The cover should feel clean, practical, handmade, and recognizable as the recent
 - Do not draw giant K-line charts as the whole cover.
 - Do not use generic money bags, rockets, luxury objects, or exaggerated wealth visuals.
 - Do not place decorative line art behind the title if it hurts readability.
-- Do not let image generation invent title text.
+- Do not let image generation invent extra or unapproved title text; render only the exact specified title.
 
 ## Verification
 
 - Background must read as `#006e99`.
-- Title must be exact and white.
+- Title must be exact and white, with zero typos, garbled strokes, or clipped characters.
 - Line art must not overlap the title.
-- Final output must be no-text background plus local text overlay when Chinese title is present.
+- Final output is a single directly generated 5:2 raster cover.
